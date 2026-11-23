@@ -54,14 +54,17 @@ keycloak:
     read-timeout-ms: 10000
 delivery:
   timing:
-    # 5-минутное окно возврата: T+5 минут после оплаты заказ переводится в DELIVERING
+    # старт доставки: T+5 минут ПОСЛЕ НАЗНАЧЕНИЯ курьера (assignedAt) заказ переводится в DELIVERING;
+    # пока курьер не найден (SEARCHING_COURIER) заказ остаётся SUCCESS — окно возврата открыто
     start-after-minutes: 5
     # «время поездки» курьера (симуляция) до перевода в DELIVERED
     deliver-after-minutes: 2
     # как часто повторять назначение курьера для SEARCHING_COURIER
-    reassign-after-minutes: 1
+    reassign-after-minutes: 3
+  # такт DeliveryProgressJob (30 с): очередь назначений, старт доставок, завершение
   progress:
     fixed-delay: 30000
+  # такт CourierSyncJob (5 мин): синхронизация справочника курьеров из Keycloak
   courier-sync:
     fixed-delay: 300000
 resilience4j:
