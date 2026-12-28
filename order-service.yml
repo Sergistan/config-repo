@@ -43,6 +43,20 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # Событие заказа может быть опубликовано повторно (at-least-once) - идемпотентный
+      # продюсер гарантирует, что КАЖДОЕ событие дойдёт ровно один раз в рамках сессии.
+      properties:
+        enable.idempotence: true
+        acks: all
+        # Не больше 5 неподтверждённых запросов на соединение: с большим значением
+        # Kafka при ребалансировке может нарушить порядок сообщений в партиции.
+        max.in.flight.requests.per.connection: 5
+  task:
+    scheduling:
+      # По умолчанию все @Scheduled-задачи делят ОДИН поток: блокирующая отправка в Kafka
+      # из OutboxRelay останавливала бы сверку заказов.
+      pool:
+        size: 4
 resilience4j:
   circuitbreaker:
     instances:
@@ -121,10 +135,21 @@ resilience4j:
 outbox:
   relay:
     fixed-delay: 1000
+    # Сколько событий за один проход релея
+    batch-size: 100
+    # Через сколько секунд протухает захват записи (должно быть больше худшего времени прохода)
+    claim-timeout-seconds: 1800
+    # Сколько дней хранить уже опубликованные события
+    retention-days: 7
+    # Уборка опубликованных событий (cron, по умолчанию ежедневно в 04:30)
+    cleanup-cron: "0 30 4 * * *"
 order:
   reconciliation:
     fixed-delay: 60000
     stuck-threshold-minutes: 10
+    # Сколько ждать оплаты заказа: неоплаченный заказ переводится в FAILED,
+    # а зарезервированные под него остатки возвращаются в каталог.
+    payment-timeout-minutes: 30
 eureka:
   instance:
     prefer-ip-address: true

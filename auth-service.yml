@@ -25,7 +25,28 @@ keycloak:
 resilience4j:
   circuitbreaker:
     instances:
+      circuitBreakerDeleteUser:
+        slidingWindowSize: 20
+        minimumNumberOfCalls: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        recordExceptions:
+          - org.springframework.web.client.HttpServerErrorException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.ResourceAccessException
+        # Бизнес-ошибки (аккаунт уже есть, есть активные заказы) - это ответ клиенту,
+        # а не сбой Keycloak: они не должны рвать breaker.
+        ignoreExceptions:
+          - com.utochkin.authservice.exceptions.UserAlreadyExistsException
+          - com.utochkin.authservice.exceptions.ActiveOrdersExistException
+          - com.utochkin.authservice.exceptions.ActiveDeliveriesExistException
+          - com.utochkin.authservice.exceptions.UserNotFoundException
+          - com.utochkin.authservice.exceptions.InvalidSubIdException
       circuitBreakerRegisterUser:
+        ignoreExceptions:
+          - com.utochkin.authservice.exceptions.UserAlreadyExistsException
+          - com.utochkin.authservice.exceptions.PasswordPolicyException
         registerHealthIndicator: true
         slidingWindowSize: 5
         permittedNumberOfCallsInHalfOpenState: 3
@@ -43,6 +64,7 @@ resilience4j:
         waitDuration: 10s
         retryExceptions:
           - java.util.concurrent.TimeoutException
+          - java.io.IOException
           - feign.RetryableException
 eureka:
   instance:

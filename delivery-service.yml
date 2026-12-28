@@ -35,7 +35,10 @@ spring:
     bootstrap-servers: kafka:29092
     consumer:
       group-id: delivery-group
-      auto-offset-reset: latest
+      # earliest: при ПЕРВОМ старте консьюмера накопленные события topic-orders
+      # не должны пропускаться, иначе доставки не создадутся.
+      auto-offset-reset: earliest
+      enable-auto-commit: false
       key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
@@ -64,9 +67,15 @@ delivery:
   # такт DeliveryProgressJob (30 с): очередь назначений, старт доставок, завершение
   progress:
     fixed-delay: 30000
+    # Сколько доставок разбирать за один такт джобы
+    batch-limit: 200
   # такт CourierSyncJob (5 мин): синхронизация справочника курьеров из Keycloak
   courier-sync:
     fixed-delay: 300000
+  # Уборка маркеров обработанных событий
+  processed-events:
+    retention-days: 30
+    cleanup-cron: "0 15 3 * * *"
 resilience4j:
   circuitbreaker:
     instances:

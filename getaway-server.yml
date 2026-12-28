@@ -1,4 +1,8 @@
 spring:
+  codec:
+    # Лимит на тело запроса/ответа, которое декодируется в память: без него один клиент
+    # может положить шлюз большим запросом (исчерпание памяти JVM шлюза).
+    max-in-memory-size: 256KB
   data:
     redis:
       host: redis
@@ -119,7 +123,9 @@ eureka:
 server:
   port: 8072
   forward-headers-strategy: framework
-JWT_PUBLIC_KEY: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAus5oDGGeMlx8oB6a7NB9iyIIzFexizkhLW0M+G6Gy5elgHzbZdVey9tqtEGan2dfudUIN1hZeOumQYFYjnfeLHx88EMmSaOzM+8wf9tpBcZt0O60d1mffnJ8LHQCqqzLytB2nHvU5wZDrtwhkvoJTMrdhoyTrVeXpsXTzoni92M5UPz17g+NqiE3o+/SopFrPuCTMFT9IpMIWe16+Y5Zf3Qg87LduzMcJT9eDxOEbO9HG/A6YTdxbooiAHqATfOpWFTxX3CwoTP7MXA6wEeqCUbVN+5iL8EVFWL0wIOwxxCMTVrE5ZtVFSWt5Id0ZgkblY6576wxPHGomQqw2M2ztQIDAQAB"
+  # Предельный размер заголовков запроса: защита от «header bomb» (десятки тысяч заголовков
+  # в одном запросе), который иначе исчерпывает память буферов Netty.
+  max-http-request-header-size: 16KB
 springdoc:
   webjars:
     prefix: /webjars
