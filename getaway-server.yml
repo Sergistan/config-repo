@@ -39,6 +39,10 @@ spring:
       default-filters:
         - TokenRelay=
       routes:
+        # Маршруты идут через lb:// — шлюз находит инстанс в Eureka (Spring Cloud LoadBalancer)
+        # и сам балансирует между ними. Прямой docker-DNS-адрес (http://order-service:8180)
+        # работал бы только с одним инстансом на сервис и не использовал бы Eureka.
+        # keycloak-realm-ui остаётся на прямом адресе: Keycloak в Eureka не регистрируется.
         - id: keycloak-realm-ui
           uri: http://keycloak:8080
           predicates:
@@ -53,7 +57,7 @@ spring:
             - PreserveHostHeader
             - RewritePath=/(?<segment>.*), /${segment}
         - id: order-service
-          uri: http://order-service:8180
+          uri: lb://order-service
           predicates:
             - Path=/order/api/v1/**
           filters:
@@ -64,7 +68,7 @@ spring:
                 redis-rate-limiter.burstCapacity: 20
                 key-resolver: "#{@userKeyResolver}"
         - id: order-service-docs
-          uri: http://order-service:8180
+          uri: lb://order-service
           predicates:
             - Path=/order/v3/api-docs
             - Path=/order/v3/api-docs/**
@@ -72,7 +76,7 @@ spring:
             - PreserveHostHeader
             - RewritePath=/order/(?<segment>.*), /${segment}
         - id: shop-service
-          uri: http://shop-service:8181
+          uri: lb://shop-service
           predicates:
             - Path=/shop/api/v1/**
           filters:
@@ -83,7 +87,7 @@ spring:
                 redis-rate-limiter.burstCapacity: 20
                 key-resolver: "#{@userKeyResolver}"
         - id: shop-service-docs
-          uri: http://shop-service:8181
+          uri: lb://shop-service
           predicates:
             - Path=/shop/v3/api-docs
             - Path=/shop/v3/api-docs/**
@@ -91,7 +95,7 @@ spring:
             - PreserveHostHeader
             - RewritePath=/shop/(?<segment>.*), /${segment}
         - id: auth-service
-          uri: http://auth-service:8185
+          uri: lb://auth-service
           predicates:
             - Path=/auth/api/v1/**
           filters:
@@ -102,7 +106,7 @@ spring:
                 redis-rate-limiter.burstCapacity: 10
                 key-resolver: "#{@userKeyResolver}"
         - id: auth-service-docs
-          uri: http://auth-service:8185
+          uri: lb://auth-service
           predicates:
             - Path=/auth/v3/api-docs
             - Path=/auth/v3/api-docs/**
@@ -110,6 +114,7 @@ spring:
             - PreserveHostHeader
             - RewritePath=/auth/(?<segment>.*), /${segment}
     loadbalancer:
+      # Повтор запроса на другой инстанс, если выбранный недоступен (работает для lb://-маршрутов).
       retry:
         enabled: true
 eureka:
