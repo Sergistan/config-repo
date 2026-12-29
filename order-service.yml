@@ -238,7 +238,13 @@ order:
     payment-timeout-minutes: 30
 eureka:
   instance:
-    prefer-ip-address: true
+    # В Eureka регистрируется ИМЯ сервиса, а не IP: у контейнера два адреса
+    # (app-network и data-network), и Docker DNS отдаёт для имени один из них —
+    # в Eureka попадал то app-, то data-network IP, и клиент, живущий только в
+    # app-network (шлюз), не мог достучаться до зарегистрированного адреса.
+    # Имя сервиса резолвится через docker DNS на той сети, где живёт клиент.
+    prefer-ip-address: false
+    hostname: order-service
   client:
     register-with-eureka: true
     fetch-registry:    true
