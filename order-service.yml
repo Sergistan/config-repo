@@ -25,7 +25,10 @@ spring:
     password: 1234
   jpa:
     hibernate:
-      ddl-auto: none
+      # Схемой управляет Liquibase, Hibernate только ПРОВЕРЯЕТ, что маппинг сущностей
+      # совпадает с реальной схемой БД (validate). Расхождение = падение при старте,
+      # а не тихая ошибка в рантайме.
+      ddl-auto: validate
     show-sql: true
     properties:
       hibernate:
@@ -35,7 +38,10 @@ spring:
     change-log: classpath:changelog/db.changelog-master.yaml
     enabled: true
   kafka:
-    bootstrap-servers: kafka:29092, localhost:9092
+    # Только внутренний адрес брокера в docker-сети: 29092 слушается на KAFKA_CFG_LISTENERS
+    # INTERNAL. Внешний 9092 (127.0.0.1:9092 на хосте) нужен лишь для запуска сервиса
+    # из IDE — в docker compose он перекрывается переменной SPRING_KAFKA_BOOTSTRAP_SERVERS.
+    bootstrap-servers: kafka:29092
     properties:
       security.protocol: PLAINTEXT
     template:
@@ -59,6 +65,12 @@ spring:
         size: 4
 resilience4j:
   circuitbreaker:
+    # Логика списков исключений:
+    #  - recordExceptions — что СЧИТАЕТСЯ сбоем сервиса и может открыть breaker;
+    #  - ignoreExceptions — что сбоем НЕ считается (бизнес-ошибки и 4xx клиента).
+    # Feign бросает feign.FeignException / feign.RetryableException, а не
+    # org.springframework.web.client.*: без feign-классов в recordExceptions breaker
+    # никогда не открывался бы, а любой сбой соседа считался бы успехом.
     instances:
       circuitBreakerCheckOrder:
         registerHealthIndicator: true
@@ -67,10 +79,21 @@ resilience4j:
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
+        # 4xx — это ответ соседа «я понял запрос, но не могу/не хочу», а не его поломка.
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.ProductUnavailableException
       circuitBreakerCreateOrder:
         registerHealthIndicator: true
         slidingWindowSize: 5
@@ -78,10 +101,20 @@ resilience4j:
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.ProductUnavailableException
       circuitBreakerPayOrder:
         registerHealthIndicator: true
         slidingWindowSize: 5
@@ -89,12 +122,21 @@ resilience4j:
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
+        # Недостаток средств/неверная карта/конфликт статуса — бизнес-ответ payment-service,
+        # а не его сбой: breaker такие случаи не должен считать за отказ.
         ignoreExceptions:
-          - feign.FeignException
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
           - com.utochkin.orderservice.exceptions.FailedPayOrderException
       circuitBreakerRefundedOrder:
         registerHealthIndicator: true
@@ -103,35 +145,79 @@ resilience4j:
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
         ignoreExceptions:
-          - feign.FeignException
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
           - com.utochkin.orderservice.exceptions.FailedPayOrderException
   retry:
+    # retryExceptions — что повторяем (повтор делается ВНУТРИ breaker'а: итоговая ошибка
+    # учитывается breaker'ом один раз). ignoreExceptions — что НЕ повторяем.
     instances:
       retryCheckOrder:
         max-attempts: 3
         waitDuration: 10s
+        # Проверка наличия товаров — чистое чтение, повтор безопасен.
         retryExceptions:
+          - feign.RetryableException
+          - java.io.IOException
           - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.ProductUnavailableException
       retryCreateOrder:
         max-attempts: 3
         waitDuration: 10s
+        # Повтор безопасен: заказ идемпотентен по orderUuid (повторный INSERT обрабатывается
+        # в OrderService), а списание остатков в shop-service идемпотентно по orderUuid.
         retryExceptions:
+          - feign.RetryableException
+          - java.io.IOException
           - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.ProductUnavailableException
       retryPayOrder:
         max-attempts: 3
         waitDuration: 10s
+        # Оплата НЕ идемпотентна: при таймауте исход неизвестен, повторный вызов может
+        # списать деньги дважды. Поэтому feign.RetryableException здесь НЕ повторяется:
+        # заказ остаётся в PROCESSING, и исход разбирает reconciliation.
         retryExceptions:
           - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.FailedPayOrderException
       retryRefundedOrder:
         max-attempts: 3
         waitDuration: 10s
+        # Возврат средств — тоже денежная операция: таймаут не повторяем (см. retryPayOrder).
         retryExceptions:
           - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.orderservice.exceptions.FailedPayOrderException
 outbox:
   relay:
     fixed-delay: 1000

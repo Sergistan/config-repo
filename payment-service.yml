@@ -10,7 +10,10 @@ spring:
     password: 1234
   jpa:
     hibernate:
-      ddl-auto: none
+      # Схемой управляет Liquibase, Hibernate только ПРОВЕРЯЕТ, что маппинг сущностей
+      # совпадает с реальной схемой БД (validate). Расхождение = падение при старте,
+      # а не тихая ошибка в рантайме.
+      ddl-auto: validate
     show-sql: true
     properties:
       hibernate:

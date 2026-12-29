@@ -24,48 +24,96 @@ keycloak:
     read-timeout-ms: 10000
 resilience4j:
   circuitbreaker:
+    # Логика списков исключений:
+    #  - recordExceptions — что СЧИТАЕТСЯ сбоем сервиса и может открыть breaker;
+    #  - ignoreExceptions — что сбоем НЕ считается (бизнес-ошибки и 4xx клиента).
+    # Feign бросает feign.FeignException / feign.RetryableException, Keycloak (RestClient) —
+    # org.springframework.web.client.*: без этих классов в recordExceptions breaker
+    # никогда не открывался бы, а любой сбой соседа считался бы успехом.
     instances:
       circuitBreakerDeleteUser:
+        registerHealthIndicator: true
         slidingWindowSize: 20
         minimumNumberOfCalls: 10
         failureRateThreshold: 50
         waitDurationInOpenState: 10s
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
-        # Бизнес-ошибки (аккаунт уже есть, есть активные заказы) - это ответ клиенту,
-        # а не сбой Keycloak: они не должны рвать breaker.
+        # Бизнес-ошибки (пользователь уже есть, есть активные заказы/доставки) и 4xx —
+        # это НЕ сбой Keycloak: breaker такие ответы не считает за отказ.
         ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
+          - org.springframework.web.client.HttpClientErrorException
           - com.utochkin.authservice.exceptions.UserAlreadyExistsException
           - com.utochkin.authservice.exceptions.ActiveOrdersExistException
           - com.utochkin.authservice.exceptions.ActiveDeliveriesExistException
           - com.utochkin.authservice.exceptions.UserNotFoundException
           - com.utochkin.authservice.exceptions.InvalidSubIdException
       circuitBreakerRegisterUser:
-        ignoreExceptions:
-          - com.utochkin.authservice.exceptions.UserAlreadyExistsException
-          - com.utochkin.authservice.exceptions.PasswordPolicyException
         registerHealthIndicator: true
         slidingWindowSize: 5
         permittedNumberOfCallsInHalfOpenState: 3
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
+          - org.springframework.web.client.HttpClientErrorException
+          - com.utochkin.authservice.exceptions.UserAlreadyExistsException
+          - com.utochkin.authservice.exceptions.PasswordPolicyException
   retry:
+    # retryExceptions — что повторяем (повтор делается ВНУТРИ breaker'а: итоговая ошибка
+    # учитывается breaker'ом один раз). ignoreExceptions — что НЕ повторяем.
     instances:
       retryHasActiveOrders:
         max-attempts: 3
         waitDuration: 10s
         retryExceptions:
-          - java.util.concurrent.TimeoutException
-          - java.io.IOException
           - feign.RetryableException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.authservice.exceptions.UserNotFoundException
+          - com.utochkin.authservice.exceptions.InvalidSubIdException
+      retryHasActiveDeliveries:
+        max-attempts: 3
+        waitDuration: 10s
+        retryExceptions:
+          - feign.RetryableException
+          - java.io.IOException
+          - java.util.concurrent.TimeoutException
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.authservice.exceptions.UserNotFoundException
+          - com.utochkin.authservice.exceptions.InvalidSubIdException
 eureka:
   instance:
     prefer-ip-address: true

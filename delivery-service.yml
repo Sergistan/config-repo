@@ -22,7 +22,10 @@ spring:
     password: 1234
   jpa:
     hibernate:
-      ddl-auto: none
+      # Схемой управляет Liquibase, Hibernate только ПРОВЕРЯЕТ, что маппинг сущностей
+      # совпадает с реальной схемой БД (validate). Расхождение = падение при старте,
+      # а не тихая ошибка в рантайме.
+      ddl-auto: validate
     show-sql: true
     properties:
       hibernate:
@@ -35,8 +38,8 @@ spring:
     bootstrap-servers: kafka:29092
     consumer:
       group-id: delivery-group
-      # earliest: при ПЕРВОМ старте консьюмера накопленные события topic-orders
-      # не должны пропускаться, иначе доставки не создадутся.
+      # earliest: читать с самого начала — иначе сообщения topic-orders, отправленные
+      # пока сервис лежал, остались бы непрочитанными.
       auto-offset-reset: earliest
       enable-auto-commit: false
       key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
@@ -57,27 +60,36 @@ keycloak:
     read-timeout-ms: 10000
 delivery:
   timing:
-    # старт доставки: T+5 минут ПОСЛЕ НАЗНАЧЕНИЯ курьера (assignedAt) заказ переводится в DELIVERING;
-    # пока курьер не найден (SEARCHING_COURIER) заказ остаётся SUCCESS — окно возврата открыто
+    # Переход в DELIVERING: T+5 минут после назначения курьера (assignedAt) — иначе
+    # заказ «зависнет» в статусе DELIVERING; в SUCCESS доставка переходит по факту
+    # (статус SEARCHING_COURIER не означает доставку).
     start-after-minutes: 5
-    # «время поездки» курьера (симуляция) до перевода в DELIVERED
+    # Курьеру отводится 2 минуты на доставку: если он не отметил доставку,
+    # доставка возвращается в SEARCHING_COURIER и назначается другой курьер.
     deliver-after-minutes: 2
-    # как часто повторять назначение курьера для SEARCHING_COURIER
+    # Заказ ждёт нового курьера 3 минуты: если и после этого курьера нет,
+    # доставка снова переходит в SEARCHING_COURIER.
     reassign-after-minutes: 3
-  # такт DeliveryProgressJob (30 с): очередь назначений, старт доставок, завершение
+  # Прогресс доставок (DeliveryProgressJob, каждые 30 с): продвигает доставку по
+  # конвейеру стадий; после каждой стадии проверяет, не пора ли уже закрыть доставку.
   progress:
     fixed-delay: 30000
-    # Сколько доставок разбирать за один такт джобы
+    # Сколько доставок обрабатывать за один проход (защита от слишком долгого шага).
     batch-limit: 200
-  # такт CourierSyncJob (5 мин): синхронизация справочника курьеров из Keycloak
+  # Синхронизация курьеров (CourierSyncJob, каждые 5 минут): список курьеров берётся из Keycloak.
   courier-sync:
     fixed-delay: 300000
-  # Уборка маркеров обработанных событий
+  # Хранилище обработанных событий (Redis): по ключу eventId хранится факт обработки
+  # события; по истечении retention-days запись удаляется (cleanup-cron).
   processed-events:
     retention-days: 30
     cleanup-cron: "0 15 3 * * *"
 resilience4j:
   circuitbreaker:
+    # recordExceptions — что СЧИТАЕТСЯ сбоем order-service и может открыть breaker;
+    # ignoreExceptions — что сбоем НЕ считается (бизнес-ошибки и 4xx клиента).
+    # Feign бросает feign.FeignException / feign.RetryableException: без feign-классов
+    # в recordExceptions breaker никогда не открывался бы.
     instances:
       circuitBreakerOrderDelivery:
         registerHealthIndicator: true
@@ -86,18 +98,21 @@ resilience4j:
         waitDurationInOpenState: 10s
         failureRateThreshold: 50
         recordExceptions:
-          - org.springframework.web.client.HttpServerErrorException
+          - feign.RetryableException
+          - feign.FeignException.FeignServerException
           - java.io.IOException
           - java.util.concurrent.TimeoutException
+          - org.springframework.web.client.HttpServerErrorException
           - org.springframework.web.client.ResourceAccessException
-  retry:
-    instances:
-      retryOrderDelivery:
-        max-attempts: 3
-        waitDuration: 10s
-        retryExceptions:
-          - java.util.concurrent.TimeoutException
-          - feign.RetryableException
+        # Бизнес-отказы (нет доступа, нет такого заказа) и 4xx — не сбой order-service.
+        ignoreExceptions:
+          - feign.FeignException.BadRequest
+          - feign.FeignException.NotFound
+          - feign.FeignException.Conflict
+          - feign.FeignException.Unauthorized
+          - feign.FeignException.Forbidden
+          - feign.FeignException.TooManyRequests
+          - com.utochkin.deliveryservice.exceptions.OrderAccessDeniedException
 eureka:
   instance:
     prefer-ip-address: true

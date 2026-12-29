@@ -147,7 +147,10 @@ springdoc:
       - url: /auth/v3/api-docs
         name: Auth Service
 cors:
-  allowed-origins: http://localhost:8072,http://localhost:3000
+  # Белый список origin'ов для CORS. Grafana сюда НЕ входит: её datasource Prometheus
+  # работает через server-side proxy, браузер ходит только в сам Grafana.
+  # Если появится фронтенд — его origin (dev-сервер обычно 3000/5173) добавляется сюда.
+  allowed-origins: http://localhost:8072
 management:
   zipkin:
     tracing:
